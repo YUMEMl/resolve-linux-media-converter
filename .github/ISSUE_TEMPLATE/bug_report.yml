@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a reproducible conversion or installation problem
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not upload private or copyrighted media. A short generated sample is best.
+
+  - type: input
+    id: distribution
+    attributes:
+      label: Linux distribution
+      placeholder: Arch Linux, Fedora 42, Ubuntu 26.04
+    validations:
+      required: true
+
+  - type: input
+    id: resolve
+    attributes:
+      label: Resolve version and edition
+      placeholder: 21.0.3 Free
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the command used and what happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Redacted ffprobe summary
+      description: Remove personal directory and file names before pasting output.
+      render: shell
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant error lines
+      description: Do not include credentials, private paths, or unrelated log content.
+      render: text

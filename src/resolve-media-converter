@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+
+set -u -o pipefail
+
+readonly app_name="Resolve Linux Media Converter"
+readonly app_version="1.0.0"
+readonly default_resolve_binary="/opt/resolve/bin/resolve"
+
+no_gui=0
+no_launch=0
+output_directory_override=""
+declare -a input_files=()
+
+usage() {
+    cat <<'EOF'
+Usage:
+  resolve-media-converter [options] [video ...]
+
+Options:
+  --output-dir DIR  Save converted files in DIR
+  --no-gui          Do not show file pickers or dialog boxes
+  --no-launch       Do not launch Resolve or open the output folder
+  --version         Print the version
+  -h, --help        Show this help
+
+When no video is supplied, a file picker is shown. The original file is never
+overwritten. Converted files use DNxHR LB video and Linear PCM audio in a MOV
+container.
+EOF
+}
+
+parse_arguments() {
+    while (( $# > 0 )); do
+        case "$1" in
+            --output-dir)
+                if (( $# < 2 )); then
+                    printf '%s\n' "--output-dir requires a directory." >&2
+                    return 2
+                fi
+                output_directory_override=$2
+                shift 2
+                ;;
+            --no-gui)
+                no_gui=1
+                shift
+                ;;
+            --no-launch)
+                no_launch=1
+                shift
+                ;;
+            --version)
+                printf '%s %s\n' "$app_name" "$app_version"
+                exit 0
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            --)
+                shift
+                input_files+=("$@")
+                break
+                ;;
+            -*)
+                printf 'Unknown option: %s\n' "$1" >&2
+                return 2
+                ;;
+            *)
+                input_files+=("$1")
+                shift
+                ;;
+        esac
+    done
+}
+
+cache_directory() {
+    printf '%s/resolve-linux-media-converter\n' "${XDG_CACHE_HOME:-$HOME/.cache}"
+}
+
+gui_available() {
+    (( no_gui == 0 )) && [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]
+}
+
+show_error() {
+    local message=$1
+    if gui_available && command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "$app_name" --error "$message"
+    else
+        printf 'Error: %s\n' "$message" >&2
+    fi
+}
+
+show_info() {
+    local message=$1
+    if gui_available && command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "$app_name" --msgbox "$message"
+    else
+        printf '%s\n' "$message"
+    fi
+}
+
+choose_files() {
+    local start_directory="${XDG_VIDEOS_DIR:-$HOME/Videos}"
+    kdialog \
+        --title "$app_name" \
+        --getopenfilename "$start_directory" \
+        'Video files (*.mp4 *.mov *.mkv *.m4v *.webm *.avi)' \
+        --multiple \
+        --separate-output
+}
+
+valid_input() {
+    local input=$1
+    [[ -f "$input" ]] && ffprobe -v error -select_streams v:0 \
+        -show_entries stream=codec_type -of csv=p=0 "$input" 2>/dev/null | grep -qx video
+}
+
+valid_output() {
+    local output=$1
+    [[ -s "$output" ]] || return 1
+
+    local video_codec audio_codecs
+    video_codec=$(ffprobe -v error -select_streams v:0 \
+        -show_entries stream=codec_name -of csv=p=0 "$output" 2>/dev/null | head -n 1)
+    audio_codecs=$(ffprobe -v error -select_streams a \
+        -show_entries stream=codec_name -of csv=p=0 "$output" 2>/dev/null || true)
+
+    [[ "$video_codec" == "dnxhd" ]] || return 1
+    [[ -z "$audio_codecs" ]] || while IFS= read -r codec; do
+        [[ "$codec" == pcm_* ]] || return 1
+    done <<< "$audio_codecs"
+}
+
+make_output_path() {
+    local input=$1
+    local input_directory base stem output_directory candidate stamp counter
+    input_directory=$(dirname -- "$input")
+    base=$(basename -- "$input")
+    stem=${base%.*}
+
+    if [[ -n "$output_directory_override" ]]; then
+        output_directory=$output_directory_override
+    else
+        output_directory="$input_directory/Resolve Compatible"
+    fi
+    mkdir -p "$output_directory"
+
+    candidate="$output_directory/$stem [Resolve DNxHR].mov"
+    if [[ -e "$candidate" ]]; then
+        if valid_output "$candidate" && [[ "$candidate" -nt "$input" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+        stamp=$(date +%Y%m%d_%H%M%S)
+        candidate="$output_directory/$stem [Resolve DNxHR $stamp].mov"
+        counter=2
+        while [[ -e "$candidate" ]]; do
+            candidate="$output_directory/$stem [Resolve DNxHR $stamp-$counter].mov"
+            counter=$((counter + 1))
+        done
+    fi
+    printf '%s\n' "$candidate"
+}
+
+check_free_space() {
+    local input=$1 output=$2
+    local input_size available required
+    input_size=$(stat -c %s -- "$input")
+    available=$(df -PB1 -- "$(dirname -- "$output")" | awk 'NR==2 {print $4}')
+    required=$((input_size * 20 + 1073741824))
+
+    if (( available < required )); then
+        show_error "There may not be enough free space.
+Recommended free space: $((required / 1073741824)) GiB
+Available: $((available / 1073741824)) GiB"
+        return 1
+    fi
+}
+
+run_ffmpeg() {
+    local input=$1 temporary_output=$2 duration_us=$3 log_file=$4
+    local -a command=(
+        ffmpeg -hide_banner -nostdin -y
+        -i "$input"
+        -map 0:v:0 -map '0:a?'
+        -map_metadata 0 -map_chapters 0
+        -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p
+        -c:a pcm_s16le -ar 48000
+        -max_muxing_queue_size 4096
+        -progress pipe:1 -nostats
+        "$temporary_output"
+    )
+
+    if gui_available && command -v zenity >/dev/null 2>&1; then
+        "${command[@]}" 2>"$log_file" \
+            | awk -F= -v duration="$duration_us" '
+                BEGIN { print 0; fflush() }
+                $1 == "out_time_us" && duration > 0 {
+                    percent = int(($2 * 100) / duration)
+                    if (percent > 99) percent = 99
+                    if (percent < 0) percent = 0
+                    print percent
+                    fflush()
+                }
+                $1 == "progress" && $2 == "end" {
+                    print 100
+                    fflush()
+                }
+            ' \
+            | zenity --progress \
+                --title="$app_name" \
+                --text="Converting to a Resolve-compatible format…" \
+                --percentage=0 --auto-close --no-cancel
+        local ffmpeg_status=${PIPESTATUS[0]}
+        return "$ffmpeg_status"
+    fi
+
+    "${command[@]}" >"$log_file.progress" 2> >(tee "$log_file" >&2)
+}
+
+convert_one() {
+    local input=$1
+    local output temporary_output log_file duration duration_us
+    local log_directory
+
+    if ! valid_input "$input"; then
+        show_error "The file does not contain a readable video stream.
+$input"
+        return 1
+    fi
+
+    output=$(make_output_path "$input")
+    if valid_output "$output" && [[ "$output" -nt "$input" ]]; then
+        printf '%s\n' "$output"
+        return 0
+    fi
+
+    check_free_space "$input" "$output" || return 1
+
+    log_directory=$(cache_directory)
+    mkdir -p "$log_directory"
+    temporary_output="${output%.mov}.partial.$$.mov"
+    log_file="$log_directory/ffmpeg-$(date +%Y%m%d-%H%M%S)-$$.log"
+    duration=$(ffprobe -v error -show_entries format=duration \
+        -of default=noprint_wrappers=1:nokey=1 "$input" 2>/dev/null || printf '0')
+    duration_us=$(awk -v seconds="$duration" 'BEGIN { printf "%.0f", seconds * 1000000 }')
+
+    rm -f -- "$temporary_output"
+    if ! run_ffmpeg "$input" "$temporary_output" "$duration_us" "$log_file"; then
+        rm -f -- "$temporary_output"
+        show_error "Conversion failed. The original file was not changed.
+Log: $log_file"
+        return 1
+    fi
+
+    if ! valid_output "$temporary_output"; then
+        rm -f -- "$temporary_output"
+        show_error "The converted file failed validation. The original was not changed.
+Log: $log_file"
+        return 1
+    fi
+
+    mv -n -- "$temporary_output" "$output"
+    if [[ -e "$temporary_output" ]]; then
+        rm -f -- "$temporary_output"
+        show_error "The output name was created by another process during conversion.
+No existing file was overwritten."
+        return 1
+    fi
+    printf '%s\n' "$output"
+}
+
+open_results() {
+    local -a outputs=("$@")
+    local resolve_binary="${RESOLVE_BIN:-$default_resolve_binary}"
+    local log_directory
+    log_directory=$(cache_directory)
+    mkdir -p "$log_directory"
+
+    if [[ -x "$resolve_binary" ]] && ! pgrep -x resolve >/dev/null 2>&1; then
+        nohup "$resolve_binary" >"$log_directory/resolve-launch.log" 2>&1 &
+    fi
+    if command -v wl-copy >/dev/null 2>&1; then
+        printf '%s' "${outputs[0]}" | wl-copy
+    fi
+    if command -v dolphin >/dev/null 2>&1; then
+        nohup dolphin --select "${outputs[0]}" >"$log_directory/dolphin.log" 2>&1 &
+    elif command -v xdg-open >/dev/null 2>&1; then
+        nohup xdg-open "$(dirname -- "${outputs[0]}")" >"$log_directory/file-manager.log" 2>&1 &
+    fi
+}
+
+check_dependencies() {
+    local dependency
+    for dependency in ffmpeg ffprobe awk df stat grep head tee; do
+        if ! command -v "$dependency" >/dev/null 2>&1; then
+            show_error "Required command not found: $dependency"
+            return 1
+        fi
+    done
+}
+
+main() {
+    parse_arguments "$@" || return $?
+    check_dependencies || return 1
+
+    if (( ${#input_files[@]} == 0 )); then
+        if gui_available && command -v kdialog >/dev/null 2>&1; then
+            mapfile -t input_files < <(choose_files)
+        else
+            show_error "Specify at least one video file."
+            return 2
+        fi
+    fi
+    (( ${#input_files[@]} > 0 )) || return 0
+
+    local -a outputs=()
+    local input output failures=0
+    for input in "${input_files[@]}"; do
+        if output=$(convert_one "$input"); then
+            outputs+=("$output")
+        else
+            failures=$((failures + 1))
+        fi
+    done
+
+    (( ${#outputs[@]} > 0 )) || return 1
+
+    printf 'Converted:\n'
+    printf '  %s\n' "${outputs[@]}"
+
+    if (( no_launch == 0 )); then
+        open_results "${outputs[@]}"
+    fi
+
+    show_info "Conversion finished.
+
+Drag the selected MOV file into Resolve's Media Pool.
+
+${outputs[0]}"
+    (( failures == 0 ))
+}
+
+main "$@"

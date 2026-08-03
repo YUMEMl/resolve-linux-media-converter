@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Resolve Linux Media Converter
+Name[ja]=Resolve用メディア変換
+Comment=Convert common video files to DNxHR and Linear PCM for Resolve on Linux
+Comment[ja]=動画をLinux版Resolve向けのDNxHRとLinear PCMへ変換します
+Exec=@EXEC_PATH@ %F
+Icon=video-x-generic
+Terminal=false
+Categories=AudioVideo;AudioVideoEditing;
+MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;
+StartupNotify=true

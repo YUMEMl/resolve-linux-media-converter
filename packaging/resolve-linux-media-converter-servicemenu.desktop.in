@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Service
+Name=Resolve Linux Media Converter
+MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;
+Actions=ConvertForResolve;
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+
+[Desktop Action ConvertForResolve]
+Name=Convert for Resolve
+Name[ja]=Resolve用に変換して開く
+Icon=video-x-generic
+Exec=@EXEC_PATH@ %F
