@@ -1,6 +1,6 @@
 # Resolve Linux Media Converter
 
-[日本語](README.ja.md)
+
 
 Resolve Linux Media Converter prepares H.264/H.265 and AAC-based downloads or
 screen recordings for DaVinci Resolve on Linux. It converts the first video
