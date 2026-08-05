@@ -9,4 +9,4 @@ X-KDE-ServiceTypes=KonqPopupMenu/Plugin
 Name=Convert for Resolve
 Name[ja]=Resolve用に変換して開く
 Icon=video-x-generic
-Exec=@EXEC_PATH@ %F
+Exec="@EXEC_PATH@" %F
