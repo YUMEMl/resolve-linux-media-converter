@@ -32,12 +32,11 @@ OS側へコーデックを追加しても、Resolve本体に組み込まれた�
 ## インストール
 
 ```bash
-git clone https://github.com/OWNER/resolve-linux-media-converter.git
+git clone https://github.com/YUMEMl/resolve-linux-media-converter.git
 cd resolve-linux-media-converter
 ./install.sh
 ```
 
-`OWNER` は公開するGitHubアカウント名またはOrganization名に置き換えてください。
 インストール先は `~/.local` です。Resolve本体は変更しません。
 
 ## 使い方

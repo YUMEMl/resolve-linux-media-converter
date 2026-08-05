@@ -27,11 +27,14 @@ jobs:
       - name: Test install and uninstall
         run: |
           test_root=$(mktemp -d)
-          export XDG_BIN_HOME="$test_root/bin"
-          export XDG_DATA_HOME="$test_root/share"
+          export XDG_BIN_HOME="$test_root/bin with spaces"
+          export XDG_DATA_HOME="$test_root/share with spaces"
           ./install.sh
           test -x "$XDG_BIN_HOME/resolve-media-converter"
           desktop-file-validate "$XDG_DATA_HOME/applications/resolve-linux-media-converter.desktop"
+          expected_exec="Exec=\"$XDG_BIN_HOME/resolve-media-converter\" %F"
+          grep -Fx "$expected_exec" "$XDG_DATA_HOME/applications/resolve-linux-media-converter.desktop"
+          grep -Fx "$expected_exec" "$XDG_DATA_HOME/kio/servicemenus/resolve-linux-media-converter.desktop"
           ./uninstall.sh
           test ! -e "$XDG_BIN_HOME/resolve-media-converter"
 

@@ -35,12 +35,10 @@ Only FFmpeg and ffprobe are required when using the command line.
 ## Install
 
 ```bash
-git clone https://github.com/OWNER/resolve-linux-media-converter.git
+git clone https://github.com/YUMEMl/resolve-linux-media-converter.git
 cd resolve-linux-media-converter
 ./install.sh
 ```
-
-Replace `OWNER` with the account or organization hosting the repository.
 
 The installer places files under `~/.local`. It does not modify the Resolve
 installation.
